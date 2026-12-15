@@ -1,0 +1,10 @@
+show_image:
+  name: Show image
+  description: Show a still image until the Refresh display button is pressed.
+  fields:
+    image:
+      name: Image
+      description: Base64-encoded PNG.
+      required: true
+      selector:
+        text:

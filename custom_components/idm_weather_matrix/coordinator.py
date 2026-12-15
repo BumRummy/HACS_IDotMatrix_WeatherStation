@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import base64
+from io import BytesIO
 import logging
 from pathlib import Path
+
+from PIL import Image
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -25,6 +29,14 @@ from .transport import IDMTransport
 _LOGGER = logging.getLogger(__name__)
 
 
+def still_gif(image_b64: str, size) -> bytes:
+    side = int(str(size).split("x")[0])
+    img = Image.open(BytesIO(base64.b64decode(image_b64))).convert("RGB")
+    out = BytesIO()
+    img.resize((side, side), Image.NEAREST).save(out, format="GIF")
+    return out.getvalue()
+
+
 class IDMWeatherCoordinator(DataUpdateCoordinator):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry):
         self.entry = entry
@@ -40,6 +52,7 @@ class IDMWeatherCoordinator(DataUpdateCoordinator):
 
         self.last_render_key = None
         self.last_gif_size = 0
+        self.showing_image = False
 
         super().__init__(
             hass,
@@ -90,7 +103,7 @@ class IDMWeatherCoordinator(DataUpdateCoordinator):
         condition_text = condition.replace("-", " ").replace("_", " ")
         render_key = (clock, temp_text, condition_text)
 
-        if render_key != self.last_render_key:
+        if not self.showing_image and render_key != self.last_render_key:
             gif_path = self.pack.animation_for(condition)
             values = RenderValues(clock, temp_text, condition_text)
             gif_bytes = await self.hass.async_add_executor_job(
@@ -116,7 +129,19 @@ class IDMWeatherCoordinator(DataUpdateCoordinator):
             "pack": str(self.pack.path),
         }
 
+    async def async_show_image(self, image_b64: str):
+        """Show a still image until the Refresh display button is pressed."""
+        size = self.entry.data[CONF_SIZE]
+        gif = await self.hass.async_add_executor_job(still_gif, image_b64, size)
+        self.showing_image = True
+        try:
+            await self.transport.upload_gif(gif)
+        except Exception:
+            self.showing_image = False
+            raise
+
     async def async_force_refresh_display(self):
+        self.showing_image = False
         self.last_render_key = None
         await self.async_request_refresh()
 
